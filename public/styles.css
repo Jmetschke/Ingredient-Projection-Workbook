@@ -1236,6 +1236,25 @@ td.order-needed {
   max-height: 520px;
 }
 
+.inventory-table .inventory-item-cell {
+  min-width: 220px;
+  vertical-align: top;
+}
+
+.inventory-item-cell .row-actions {
+  margin-top: 6px;
+}
+
+.inventory-row-message {
+  display: block;
+  max-width: 220px;
+  white-space: normal;
+}
+
+.inventory-row-message:not(:empty) {
+  margin-top: 6px;
+}
+
 .inventory-list-head {
   margin-bottom: 12px;
 }
