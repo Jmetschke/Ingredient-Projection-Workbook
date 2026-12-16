@@ -1,11 +1,11 @@
 // PWA service worker for installability and a small offline shell fallback.
 // It intentionally keeps live API, export, and Turso-backed data requests network-only.
-const CACHE_NAME = "production-planning-pwa-v33";
+const CACHE_NAME = "production-planning-pwa-v34";
 const STATIC_ASSETS = [
   "/",
   "/index.html",
   "/styles.css",
-  "/app.js?v=20261207-inventory-row-actions-v33",
+  "/app.js?v=20261216-inventory-audit-sort-v34",
   "/app-version.json",
   "/manifest.json",
   "/icons/icon-192.png",

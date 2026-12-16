@@ -29,7 +29,7 @@ const state = {
 };
 let filterRenderTimer;
 
-const APP_VERSION = "20261207-inventory-row-actions-v33";
+const APP_VERSION = "20261216-inventory-audit-sort-v34";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const SUITE_LOCATION_STORAGE_KEY = "operations-suite-location";
 
@@ -2738,7 +2738,7 @@ async function renderInventory() {
     if (!sourcesByIngredient.has(id)) sourcesByIngredient.set(id, []);
     sourcesByIngredient.get(id).push(source);
   }
-  const rows = filteredRows(ingredients.filter((ingredient) => Number(ingredient.is_master)), ["name", "purchase_uom", "ingredient_type"]);
+  const rows = filteredRows(ingredients.filter((ingredient) => Number(ingredient.is_master)), ["name", "purchase_uom", "ingredient_type", "location"]);
   const host = document.querySelector("#inventory-table");
   const message = "#inventory-message";
   const empty = '<div class="empty-calendar">No inventory items found.</div>';
@@ -2763,14 +2763,23 @@ async function renderInventory() {
           ${optionList(["SB/Hijnx", "SB", "Hijnx"].map((type) => ({ id: type, name: type })), ingredient.ingredient_type || "SB/Hijnx")}
         </select>
       </td>
+      <td><input class="inventory-edit-location" aria-label="Location" value="${escapeHtml(ingredient.location || "")}"></td>
       <td>${inventorySourceUnitDetails(ingredient, sourcesByIngredient.get(String(ingredient.id)) || [])}</td>
       <td class="numeric">${ingredient.current_inventory_count == null ? "—" : `${qty(ingredient.current_inventory_count)} ${escapeHtml(ingredient.purchase_uom)}`}</td>
     </tr>`;
-  document.querySelector("#inventory-print").onclick = () => printInventoryCountSheet(rows);
+  const printDialog = document.querySelector("#inventory-print-dialog");
+  document.querySelector("#inventory-print").onclick = () => printDialog.showModal();
+  document.querySelector("#inventory-print-cancel").onclick = () => printDialog.close();
+  document.querySelector("#inventory-print-form").onsubmit = (event) => {
+    event.preventDefault();
+    const sort = new FormData(event.currentTarget).get("sort");
+    printDialog.close();
+    printInventoryCountSheet(rows, sort);
+  };
   host.innerHTML = rows.length ? `
     <div class="table-wrap editor-table-wrap">
       <table class="editor-table inventory-table">
-        <thead><tr><th>Item</th><th>Recipe / BOM UOM</th><th>Ingredient Type</th><th>Imported UOM &amp; Conversion</th><th class="numeric">On Hand (Recipe UOM)</th></tr></thead>
+        <thead><tr><th>Item</th><th>Recipe / BOM UOM</th><th>Ingredient Type</th><th>Location</th><th>Imported UOM &amp; Conversion</th><th class="numeric">On Hand (Recipe UOM)</th></tr></thead>
         <tbody>${rows.map(renderRow).join("")}</tbody>
       </table>
     </div>
@@ -2790,15 +2799,16 @@ async function renderInventory() {
       row.querySelector(".inventory-edit-name"),
       row.querySelector(".inventory-edit-uom"),
       row.querySelector(".inventory-edit-type"),
+      row.querySelector(".inventory-edit-location"),
       ...row.querySelectorAll(".row-actions button"),
     ];
-    const [name, uom, type] = controls;
+    const [name, uom, type, location] = controls;
     controls.forEach((control) => { control.disabled = true; });
     status.textContent = deleting ? "Deleting…" : "Saving…";
     try {
       const result = await api(`/api/ingredients/${id}`, deleting ? { method: "DELETE" } : {
         method: "PATCH",
-        body: JSON.stringify({ name: name.value, purchase_uom: uom.value, ingredient_type: type.value }),
+        body: JSON.stringify({ name: name.value, purchase_uom: uom.value, ingredient_type: type.value, location: location.value }),
       });
       setMessage(message, deleting ? `Deleted ${result.name}.` : `Saved ${result.name}.`, "success");
       if (deleting) {
@@ -2809,6 +2819,7 @@ async function renderInventory() {
         name.value = result.name;
         uom.value = result.purchase_uom;
         type.value = result.ingredient_type;
+        location.value = result.location;
         row.querySelector(".save-inventory").setAttribute("aria-label", `Save ${result.name}`);
         row.querySelector(".delete-inventory").setAttribute("aria-label", `Delete ${result.name}`);
         status.textContent = `Saved ${result.name}.`;
@@ -2837,15 +2848,28 @@ async function renderInventory() {
   };
 }
 
-async function printInventoryCountSheet(rows) {
+async function printInventoryCountSheet(rows, sort = "name") {
   const printWindow = window.open("", "_blank", "width=900,height=850");
   if (!printWindow) {
     setMessage("#inventory-message", "Allow pop-ups to print the inventory count sheet.", "error");
     return;
   }
   let packageSizes;
+  let forecast;
+  const outageDates = new Map();
   try {
-    const [ingredients, sizes] = await Promise.all([api("/api/ingredients"), api("/api/inventory-package-sizes")]);
+    const [ingredients, sizes, report] = await Promise.all([
+      api("/api/ingredients"),
+      api("/api/inventory-package-sizes"),
+      sort === "outage" ? api("/api/forecast") : null,
+    ]);
+    forecast = report;
+    for (const entry of forecast?.rows || []) {
+      if (!entry.stockout_date) continue;
+      const id = String(entry.ingredient_id);
+      const previous = outageDates.get(id);
+      if (!previous || entry.stockout_date < previous) outageDates.set(id, entry.stockout_date);
+    }
     const latest = new Map(ingredients.map((item) => [String(item.id), item]));
     packageSizes = new Map(sizes.map((item) => [String(item.id), item]));
     rows = rows.map((item) => latest.get(String(item.id))).filter(Boolean);
@@ -2854,6 +2878,22 @@ async function printInventoryCountSheet(rows) {
     setMessage("#inventory-message", `Unable to load current inventory: ${error.message}`, "error");
     return;
   }
+  const alphabetical = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
+  rows.sort((first, second) => {
+    if (sort === "location") {
+      const a = first.location || "";
+      const b = second.location || "";
+      const difference = Number(!a) - Number(!b) || alphabetical.compare(a, b);
+      if (difference) return difference;
+    }
+    if (sort === "outage") {
+      const a = outageDates.get(String(first.id)) || "";
+      const b = outageDates.get(String(second.id)) || "";
+      const difference = Number(!a) - Number(!b) || a.localeCompare(b);
+      if (difference) return difference;
+    }
+    return alphabetical.compare(first.name, second.name);
+  });
   const printedAt = new Intl.DateTimeFormat(undefined, {
     year: "numeric",
     month: "long",
@@ -2870,6 +2910,8 @@ async function printInventoryCountSheet(rows) {
     return `<tr>
       <td>${escapeHtml(ingredient.name)}</td>
       <td>${escapeHtml(ingredient.ingredient_type || "")}</td>
+      <td>${escapeHtml(ingredient.location || "Unassigned")}</td>
+      ${sort === "outage" ? `<td>${escapeHtml(outageDates.get(String(ingredient.id)) || "—")}</td>` : ""}
       <td>${escapeHtml(ingredient.purchase_uom || "")}</td>
       <td class="numeric">${ingredient.current_inventory_count == null ? "—" : qty(ingredient.current_inventory_count)}</td>
       <td>${escapeHtml(packageInfo.description)}</td>
@@ -2893,12 +2935,8 @@ async function printInventoryCountSheet(rows) {
           table { border-collapse: collapse; table-layout: fixed; width: 100%; }
           th, td { border: 1px solid #66737a; font-size: 12px; padding: 8px; text-align: left; }
           th { background: #edf2f3; }
-          th:nth-child(1) { width: 24%; }
-          th:nth-child(2) { width: 10%; }
-          th:nth-child(3) { width: 7%; }
-          th:nth-child(4) { width: 17%; }
-          th:nth-child(5) { width: 18%; }
-          th:nth-child(6), th:nth-child(7) { width: 12%; }
+          th:first-child { width: 18%; }
+          th:last-child { width: 13%; }
           th, td { overflow-wrap: anywhere; }
           @page { size: landscape; }
           td.numeric { text-align: right; }
@@ -2911,10 +2949,11 @@ async function printInventoryCountSheet(rows) {
         <header>
           <h1>Inventory Count Sheet</h1>
           <p>${escapeHtml(printedAt)} · ${rows.length} inventory item${rows.length === 1 ? "" : "s"}</p>
+          ${forecast?.filters ? `<p>Projected outage dates from ${escapeHtml(forecast.filters.start)} through ${escapeHtml(forecast.filters.end)}</p>` : ""}
         </header>
         <table>
-          <thead><tr><th>Inventory Item</th><th>Ingredient Type</th><th>UOM</th><th>Inventory as of ${escapeHtml(printedAt)}</th><th>Package Size</th><th>Units on Hand</th><th>Physical Count</th></tr></thead>
-          <tbody>${tableRows || `<tr><td colspan="7">No inventory items in the current list.</td></tr>`}</tbody>
+          <thead><tr><th>Inventory Item</th><th>Ingredient Type</th><th>Location</th>${sort === "outage" ? "<th>Projected Outage</th>" : ""}<th>UOM</th><th>Inventory as of ${escapeHtml(printedAt)}</th><th>Package Size</th><th>Units on Hand</th><th>Physical Count</th></tr></thead>
+          <tbody>${tableRows || `<tr><td colspan="${sort === "outage" ? 9 : 8}">No inventory items in the current list.</td></tr>`}</tbody>
         </table>
         <script>window.addEventListener("load", () => window.print());<\/script>
       </body>

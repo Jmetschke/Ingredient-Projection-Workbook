@@ -2070,3 +2070,28 @@ pre {
 .manual-change-row input { width: auto; }
 #receiving-table { margin: 18px 0; overflow-x: auto; }
 #receiving-table [role="status"] { display: block; max-width: 300px; }
+
+#inventory-print-dialog {
+  width: min(460px, 92vw);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--ink);
+}
+
+#inventory-print-dialog::backdrop {
+  background: rgba(20, 35, 40, 0.55);
+}
+
+#inventory-print-form {
+  display: grid;
+  gap: 14px;
+}
+
+#inventory-print-form h3 {
+  margin: 0;
+}
+
+#inventory-print-form select {
+  width: 100%;
+}

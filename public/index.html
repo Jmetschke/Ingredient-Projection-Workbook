@@ -529,6 +529,10 @@
               <option value="Hijnx">Hijnx</option>
             </select>
           </label>
+          <label class="form-field">
+            <span>Location</span>
+            <input name="location" placeholder="Room, shelf, or bin">
+          </label>
           <button>Add Item</button>
         </form>
         <div id="inventory-message" class="source-note" role="status"></div>
@@ -537,6 +541,23 @@
           <button id="inventory-print" type="button">Print Inventory Count Sheet</button>
         </div>
         <p class="source-note">Recipe / BOM UOM is the unit used in formulas. Imported UOM &amp; Conversion shows the separate source unit used for on-hand calculations. This Distru valuation PDF supplies quantities but no UOM column, so the source unit comes from an app setting or your saved correction. Choose Edit source UOM to check or correct it.</p>
+        <dialog id="inventory-print-dialog" aria-labelledby="inventory-print-title">
+          <form id="inventory-print-form">
+            <h3 id="inventory-print-title">Organize the Inventory Count Sheet</h3>
+            <label class="form-field">
+              <span>Sort by</span>
+              <select name="sort" autofocus>
+                <option value="name">Alphabetically</option>
+                <option value="location">Location, then alphabetically</option>
+                <option value="outage">Projected outage date, then alphabetically for items without a date</option>
+              </select>
+            </label>
+            <div class="row-actions">
+              <button type="button" class="secondary" id="inventory-print-cancel">Cancel</button>
+              <button type="submit">Print Count Sheet</button>
+            </div>
+          </form>
+        </dialog>
         <div id="inventory-table"></div>
       </section>
 
@@ -639,6 +660,6 @@
 
     </main>
 
-    <script src="/app.js?v=20261207-inventory-row-actions-v33"></script>
+    <script src="/app.js?v=20261216-inventory-audit-sort-v34"></script>
   </body>
 </html>

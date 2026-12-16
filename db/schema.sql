@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS ingredients (
   name TEXT NOT NULL UNIQUE,
   purchase_uom TEXT,
   ingredient_type TEXT NOT NULL DEFAULT 'SB/Hijnx',
+  location TEXT NOT NULL DEFAULT '',
   purchase_unit_size REAL,
   cost_per_purchase_uom REAL,
   cost_per_unit REAL,

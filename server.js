@@ -1421,7 +1421,7 @@ app.post("/api/products", async (req, res) => {
 
 app.get("/api/ingredients", async (req, res) => {
   const rows = await all(`
-    SELECT id, name, purchase_uom, ingredient_type, is_master, active
+    SELECT id, name, purchase_uom, ingredient_type, location, is_master, active
     FROM ingredients
     ORDER BY is_master DESC, name
   `);
@@ -1509,12 +1509,12 @@ app.post("/api/ingredients", async (req, res) => {
     const ingredientType = normalizeIngredientType(req.body.ingredient_type);
     const info = await run(
       `INSERT INTO ingredients
-        (name, purchase_uom, ingredient_type, is_master, active)
-       VALUES (?, ?, ?, 1, 1)`,
-      [name, purchaseUom, ingredientType],
+        (name, purchase_uom, ingredient_type, location, is_master, active)
+       VALUES (?, ?, ?, ?, 1, 1)`,
+      [name, purchaseUom, ingredientType, String(req.body.location ?? "").trim()],
     );
     ok(res, withBomUom(await one(`
-      SELECT id, name, purchase_uom, ingredient_type, is_master, active
+      SELECT id, name, purchase_uom, ingredient_type, location, is_master, active
       FROM ingredients
       WHERE id = ?
     `, [info.lastInsertRowid])));
@@ -1647,9 +1647,12 @@ app.patch("/api/ingredients/:id", async (req, res) => {
     if (req.body.ingredient_type !== undefined) {
       fields.ingredient_type = normalizeIngredientType(req.body.ingredient_type);
     }
+    if (req.body.location !== undefined) {
+      fields.location = String(req.body.location ?? "").trim();
+    }
     if (!Object.keys(fields).length) {
       return ok(res, withBomUom(await one(`
-        SELECT id, name, purchase_uom, ingredient_type, is_master, active
+        SELECT id, name, purchase_uom, ingredient_type, location, is_master, active
         FROM ingredients
         WHERE id = ?
       `, [req.params.id])));
@@ -1657,7 +1660,7 @@ app.patch("/api/ingredients/:id", async (req, res) => {
     const sets = Object.keys(fields).map((key) => `${key} = @${key}`).join(", ");
     await run(`UPDATE ingredients SET ${sets} WHERE id = @id`, { ...fields, id: req.params.id });
     ok(res, withBomUom(await one(`
-      SELECT id, name, purchase_uom, ingredient_type, is_master, active
+      SELECT id, name, purchase_uom, ingredient_type, location, is_master, active
       FROM ingredients
       WHERE id = ?
     `, [req.params.id])));

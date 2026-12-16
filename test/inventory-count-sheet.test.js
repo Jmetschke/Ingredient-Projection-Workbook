@@ -89,3 +89,45 @@ test('count sheet includes grams, saved package size, fractional and zero units,
   assert.equal((html.match(/class="count-space"/g) || []).length, 5);
   assert.ok(html.includes('<th>Units on Hand</th>'));
 });
+
+test('count sheet sorts by name, location, or earliest projected outage with undated items last', async () => {
+  const rows = [
+    { id: 1, name: 'Almond', location: 'Shelf 2' },
+    { id: 2, name: 'Basil', location: 'Shelf 1' },
+    { id: 3, name: 'Cocoa', location: '' },
+    { id: 4, name: 'Dates', location: 'shelf 1' },
+  ];
+  const forecast = { rows: [
+    { ingredient_id: 4, stockout_date: '2027-02-01' },
+    { ingredient_id: 2, stockout_date: '2027-01-18' },
+    { ingredient_id: 4, stockout_date: '2027-01-04' },
+  ] };
+  let html;
+  let forecastRequests = 0;
+  const context = vm.createContext({
+    api: async (endpoint) => {
+      if (endpoint === '/api/ingredients') return rows;
+      if (endpoint === '/api/inventory-package-sizes') return [];
+      assert.equal(endpoint, '/api/forecast');
+      forecastRequests += 1;
+      return forecast;
+    },
+    window: { open: () => ({ document: { write: value => { html = value; }, close() {} } }) },
+    escapeHtml: String, qty: String,
+  });
+  vm.runInContext(client.slice(client.indexOf('function inventoryPackageInfo('), client.indexOf('async function editDashboardPackageSizes(')), context);
+  vm.runInContext(client.slice(client.indexOf('async function printInventoryCountSheet('), client.indexOf('async function renderFormulas(')), context);
+  for (const [sort, expected] of [
+    ['name', ['Almond', 'Basil', 'Cocoa', 'Dates']],
+    ['location', ['Basil', 'Dates', 'Almond', 'Cocoa']],
+    ['outage', ['Dates', 'Basil', 'Almond', 'Cocoa']],
+  ]) {
+    await context.printInventoryCountSheet([...rows].reverse(), sort);
+    const printedNames = [...html.matchAll(/<tr>\s*<td>(\w+)<\/td>/g)].map(match => match[1]);
+    assert.deepEqual(printedNames, expected);
+    assert.match(html, /<td>Unassigned<\/td>/);
+  }
+  assert.equal(forecastRequests, 1);
+  assert.match(html, /<td>2027-01-04<\/td>/);
+  assert.doesNotMatch(html, /2027-02-01/);
+});
