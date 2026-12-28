@@ -29,7 +29,7 @@ const state = {
 };
 let filterRenderTimer;
 
-const APP_VERSION = "20261216-inventory-audit-sort-v34";
+const APP_VERSION = "inventory-bulk-save-v35";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const SUITE_LOCATION_STORAGE_KEY = "operations-suite-location";
 
@@ -2730,43 +2730,67 @@ function bindInventorySourceEditors(host, rows, refresh, messageSelector) {
   });
 }
 
-async function renderInventory() {
+const inventoryDrafts = new Map();
+let inventorySaving = false;
+let inventoryRenderRequest = 0;
+
+function updateInventoryDraftStatus() {
+  const count = inventoryDrafts.size;
+  const status = document.querySelector("#inventory-draft-status");
+  status.hidden = count === 0;
+  status.textContent = count ? `Unsaved changes to ${count} ingredient${count === 1 ? "" : "s"}.` : "";
+  document.querySelector("#inventory-save-all").disabled = inventorySaving || count === 0;
+  document.querySelectorAll("#inventory-table [data-inventory-field], #inventory-table .row-actions button")
+    .forEach((control) => { control.disabled = inventorySaving; });
+}
+
+async function renderInventory(keepVisible = null) {
+  const request = ++inventoryRenderRequest;
   const [ingredients, inventory] = await Promise.all([api("/api/ingredients"), api('/api/inventory-upload')]);
+  if (request !== inventoryRenderRequest) return;
   const sourcesByIngredient = new Map();
   for (const source of inventory.rows) {
     const id = String(source.ingredient_id);
     if (!sourcesByIngredient.has(id)) sourcesByIngredient.set(id, []);
     sourcesByIngredient.get(id).push(source);
   }
-  const rows = filteredRows(ingredients.filter((ingredient) => Number(ingredient.is_master)), ["name", "purchase_uom", "ingredient_type", "location"]);
+  const renderedFilter = state.filter;
+  const masterIngredients = ingredients.filter((ingredient) => Number(ingredient.is_master));
+  const byId = new Map(masterIngredients.map((ingredient) => [String(ingredient.id), ingredient]));
+  const rows = keepVisible?.filter === state.filter
+    ? keepVisible.ids.map((id) => byId.get(id)).filter(Boolean)
+    : filteredRows(masterIngredients, ["name", "purchase_uom", "ingredient_type", "location"]);
   const host = document.querySelector("#inventory-table");
   const message = "#inventory-message";
   const empty = '<div class="empty-calendar">No inventory items found.</div>';
-  const renderRow = (ingredient) => `
-    <tr data-ingredient-id="${ingredient.id}">
-      <td class="inventory-item-cell">
-        <input class="inventory-edit-name" aria-label="Ingredient name" value="${escapeHtml(ingredient.name)}">
-        <div class="row-actions">
-          <button class="small secondary save-inventory" type="button" aria-label="Save ${escapeHtml(ingredient.name)}">Save</button>
-          <button class="small danger delete-inventory" type="button" aria-label="Delete ${escapeHtml(ingredient.name)}">Delete</button>
-        </div>
-        <span class="inventory-row-message" role="status"></span>
-      </td>
-      <td>
-        <select class="inventory-edit-uom" aria-label="Recipe / BOM UOM">
-          <option value="grams" ${ingredient.purchase_uom === "grams" ? "selected" : ""}>Gram</option>
-          <option value="each" ${ingredient.purchase_uom === "each" ? "selected" : ""}>Each</option>
-        </select>
-      </td>
-      <td>
-        <select class="inventory-edit-type" aria-label="Ingredient type">
-          ${optionList(["SB/Hijnx", "SB", "Hijnx"].map((type) => ({ id: type, name: type })), ingredient.ingredient_type || "SB/Hijnx")}
-        </select>
-      </td>
-      <td><input class="inventory-edit-location" aria-label="Location" value="${escapeHtml(ingredient.location || "")}"></td>
-      <td>${inventorySourceUnitDetails(ingredient, sourcesByIngredient.get(String(ingredient.id)) || [])}</td>
-      <td class="numeric">${ingredient.current_inventory_count == null ? "—" : `${qty(ingredient.current_inventory_count)} ${escapeHtml(ingredient.purchase_uom)}`}</td>
-    </tr>`;
+  const renderRow = (ingredient) => {
+    const fields = { ...ingredient, ...inventoryDrafts.get(String(ingredient.id)) };
+    return `
+      <tr data-ingredient-id="${ingredient.id}">
+        <td class="inventory-item-cell">
+          <input class="inventory-edit-name" data-inventory-field="name" aria-label="Ingredient name" value="${escapeHtml(fields.name)}">
+          <div class="row-actions">
+            <button class="small secondary save-inventory" type="button" aria-label="Save ${escapeHtml(ingredient.name)}">Save</button>
+            <button class="small danger delete-inventory" type="button" aria-label="Delete ${escapeHtml(ingredient.name)}">Delete</button>
+          </div>
+          <span class="inventory-row-message" role="status"></span>
+        </td>
+        <td>
+          <select class="inventory-edit-uom" data-inventory-field="purchase_uom" aria-label="Recipe / BOM UOM">
+            <option value="grams" ${fields.purchase_uom === "grams" ? "selected" : ""}>Gram</option>
+            <option value="each" ${fields.purchase_uom === "each" ? "selected" : ""}>Each</option>
+          </select>
+        </td>
+        <td>
+          <select class="inventory-edit-type" data-inventory-field="ingredient_type" aria-label="Ingredient type">
+            ${optionList(["SB/Hijnx", "SB", "Hijnx"].map((type) => ({ id: type, name: type })), fields.ingredient_type || "SB/Hijnx")}
+          </select>
+        </td>
+        <td><input class="inventory-edit-location" data-inventory-field="location" aria-label="Location" value="${escapeHtml(fields.location || "")}"></td>
+        <td>${inventorySourceUnitDetails(ingredient, sourcesByIngredient.get(String(ingredient.id)) || [])}</td>
+        <td class="numeric">${ingredient.current_inventory_count == null ? "—" : `${qty(ingredient.current_inventory_count)} ${escapeHtml(ingredient.purchase_uom)}`}</td>
+      </tr>`;
+  };
   const printDialog = document.querySelector("#inventory-print-dialog");
   document.querySelector("#inventory-print").onclick = () => printDialog.showModal();
   document.querySelector("#inventory-print-cancel").onclick = () => printDialog.close();
@@ -2776,6 +2800,9 @@ async function renderInventory() {
     printDialog.close();
     printInventoryCountSheet(rows, sort);
   };
+  const oldScroll = keepVisible?.filter === state.filter ? host.querySelector(".table-wrap") : null;
+  const scrollTop = oldScroll?.scrollTop || 0;
+  const scrollLeft = oldScroll?.scrollLeft || 0;
   host.innerHTML = rows.length ? `
     <div class="table-wrap editor-table-wrap">
       <table class="editor-table inventory-table">
@@ -2785,67 +2812,94 @@ async function renderInventory() {
     </div>
   ` : empty;
   bindInventorySourceEditors(host, inventory.rows, renderInventory, message);
-  host.onclick = async (event) => {
-    const button = event.target.closest(".save-inventory, .delete-inventory");
-    if (!button) return;
-    const row = button.closest("tr");
-    const id = row.dataset.ingredientId;
-    const ingredient = rows.find((item) => String(item.id) === id);
-    const deleting = button.matches(".delete-inventory");
-    if (deleting && !confirm(`Delete ${ingredient.name}? This will also remove it from any product BOMs.`)) return;
+  host.querySelector(".table-wrap")?.scrollTo(scrollLeft, scrollTop);
+  host.oninput = (event) => {
+    const field = event.target.dataset.inventoryField;
+    if (!field) return;
+    const id = event.target.closest("tr").dataset.ingredientId;
+    const draft = inventoryDrafts.get(id) || {};
+    if (event.target.value === String(byId.get(id)[field] ?? "")) {
+      delete draft[field];
+    } else {
+      draft[field] = event.target.value;
+    }
+    if (Object.keys(draft).length) inventoryDrafts.set(id, draft);
+    else inventoryDrafts.delete(id);
+    updateInventoryDraftStatus();
+  };
 
-    const status = row.querySelector(".inventory-row-message");
-    const controls = [
-      row.querySelector(".inventory-edit-name"),
-      row.querySelector(".inventory-edit-uom"),
-      row.querySelector(".inventory-edit-type"),
-      row.querySelector(".inventory-edit-location"),
-      ...row.querySelectorAll(".row-actions button"),
-    ];
-    const [name, uom, type, location] = controls;
-    controls.forEach((control) => { control.disabled = true; });
-    status.textContent = deleting ? "Deleting…" : "Saving…";
+  const saveChanges = async (entries, deletingId = null) => {
+    if (inventorySaving) return;
+    if (!entries.length && !deletingId) return;
+    const keepVisible = { filter: renderedFilter, ids: rows.map((item) => String(item.id)) };
+    inventorySaving = true;
+    updateInventoryDraftStatus();
+    setMessage(message, deletingId ? "Deleting ingredient…" : "Saving inventory changes…");
+
+    const errors = [];
+    let savedCount = 0;
+    let savedName = "";
     try {
-      const result = await api(`/api/ingredients/${id}`, deleting ? { method: "DELETE" } : {
-        method: "PATCH",
-        body: JSON.stringify({ name: name.value, purchase_uom: uom.value, ingredient_type: type.value, location: location.value }),
-      });
-      setMessage(message, deleting ? `Deleted ${result.name}.` : `Saved ${result.name}.`, "success");
-      if (deleting) {
-        row.remove();
-        if (!host.querySelector("tbody tr")) host.innerHTML = empty;
-      } else {
-        Object.assign(ingredient, result);
-        name.value = result.name;
-        uom.value = result.purchase_uom;
-        type.value = result.ingredient_type;
-        location.value = result.location;
-        row.querySelector(".save-inventory").setAttribute("aria-label", `Save ${result.name}`);
-        row.querySelector(".delete-inventory").setAttribute("aria-label", `Delete ${result.name}`);
-        status.textContent = `Saved ${result.name}.`;
-      }
-      try {
-        await loadReference();
-        if (!deleting && row.isConnected) {
-          const latest = state.ingredients.find((item) => String(item.id) === id);
-          if (latest) {
-            row.querySelector(".numeric").textContent = latest.current_inventory_count == null
-              ? "—" : `${qty(latest.current_inventory_count)} ${latest.purchase_uom}`;
-            row.querySelectorAll(".inventory-source-recipe-uom").forEach((label) => {
-              label.textContent = latest.purchase_uom;
-            });
-          }
+      if (deletingId) {
+        try {
+          const deleted = await api(`/api/ingredients/${deletingId}`, { method: "DELETE" });
+          inventoryDrafts.delete(deletingId);
+          savedName = deleted.name;
+          savedCount = 1;
+        } catch (error) {
+          errors.push(`${byId.get(deletingId).name}: ${error.message}`);
         }
-      } catch (error) {
-        setMessage(message, `${deleting ? "Deleted" : "Saved"} ${result.name}. Could not refresh inventory details: ${error.message}`, "error");
       }
-    } catch (error) {
-      status.textContent = error.message;
-      setMessage(message, `${ingredient.name}: ${error.message}`, "error");
+      for (const [id, draft] of entries) {
+        try {
+          const saved = await api(`/api/ingredients/${id}`, {
+            method: "PATCH",
+            body: JSON.stringify(draft),
+          });
+          inventoryDrafts.delete(id);
+          savedName = saved.name;
+          savedCount += 1;
+        } catch (error) {
+          errors.push(`${byId.get(id)?.name || draft.name || `Ingredient ${id}`}: ${error.message}`);
+        }
+      }
+      if (savedCount) {
+        const refresh = await Promise.allSettled([loadReference(), renderInventory(keepVisible)]);
+        if (refresh.some((result) => result.status === "rejected")) {
+          errors.push("Saved changes, but the inventory display could not be fully refreshed.");
+        }
+      }
+
+      const summary = deletingId ? (savedCount ? `Deleted ${savedName}.` : "")
+        : savedCount === 1 && entries.length === 1 ? `Saved ${savedName}.`
+        : `Saved changes to ${savedCount} of ${entries.length} ingredients.`;
+      setMessage(message, [summary, ...errors].filter(Boolean).join(" "), errors.length ? "error" : "success");
+      if (entries.length === 1) {
+        const row = host.querySelector(`[data-ingredient-id="${entries[0][0]}"]`);
+        if (row) row.querySelector(".inventory-row-message").textContent = savedCount ? summary : errors[0];
+      }
     } finally {
-      controls.forEach((control) => { control.disabled = false; });
+      inventorySaving = false;
+      updateInventoryDraftStatus();
     }
   };
+
+  document.querySelector("#inventory-save-all").onclick = () => saveChanges([...inventoryDrafts]);
+  host.onclick = (event) => {
+    const button = event.target.closest(".save-inventory, .delete-inventory");
+    if (!button || inventorySaving) return;
+    const row = button.closest("tr");
+    const id = row.dataset.ingredientId;
+    if (button.matches(".delete-inventory")) {
+      const ingredient = byId.get(id);
+      if (confirm(`Delete ${ingredient.name}? This will also remove it from any product BOMs.`)) {
+        saveChanges([], id);
+      }
+    } else if (inventoryDrafts.has(id)) {
+      saveChanges([[id, inventoryDrafts.get(id)]]);
+    }
+  };
+  updateInventoryDraftStatus();
 }
 
 async function printInventoryCountSheet(rows, sort = "name") {
