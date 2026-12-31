@@ -544,10 +544,19 @@
           </div>
         </div>
         <p class="source-note">Recipe / BOM UOM is the unit used in formulas. Imported UOM &amp; Conversion shows the separate source unit used for on-hand calculations. This Distru valuation PDF supplies quantities but no UOM column, so the source unit comes from an app setting or your saved correction. Choose Edit source UOM to check or correct it.</p>
+        <div class="forecast-table-search">
+          <label class="form-field">
+            <span>Filter inventory by keyword</span>
+            <input id="inventory-filter" type="search" placeholder="Search ingredient, location, type, or unit" aria-controls="inventory-table">
+          </label>
+          <button id="inventory-clear-filter" type="button" class="secondary">Clear Filter</button>
+          <span id="inventory-filter-results" class="source-note" role="status"></span>
+        </div>
         <p id="inventory-draft-status" class="source-note" role="status" hidden></p>
         <dialog id="inventory-print-dialog" aria-labelledby="inventory-print-title">
           <form id="inventory-print-form">
             <h3 id="inventory-print-title">Organize the Inventory Count Sheet</h3>
+            <p id="inventory-print-scope" class="source-note"></p>
             <label class="form-field">
               <span>Sort by</span>
               <select name="sort" autofocus>
@@ -664,6 +673,6 @@
 
     </main>
 
-    <script src="/app.js?v=inventory-bulk-save-v35"></script>
+    <script src="/app.js?v=20261231-inventory-keyword-filter-v36"></script>
   </body>
 </html>

@@ -29,7 +29,7 @@ const state = {
 };
 let filterRenderTimer;
 
-const APP_VERSION = "inventory-bulk-save-v35";
+const APP_VERSION = "20261231-inventory-keyword-filter-v36";
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 const SUITE_LOCATION_STORAGE_KEY = "operations-suite-location";
 
@@ -2733,6 +2733,7 @@ function bindInventorySourceEditors(host, rows, refresh, messageSelector) {
 const inventoryDrafts = new Map();
 let inventorySaving = false;
 let inventoryRenderRequest = 0;
+let redrawInventoryFilter;
 
 function updateInventoryDraftStatus() {
   const count = inventoryDrafts.size;
@@ -2748,6 +2749,10 @@ async function renderInventory(keepVisible = null) {
   const request = ++inventoryRenderRequest;
   const [ingredients, inventory] = await Promise.all([api("/api/ingredients"), api('/api/inventory-upload')]);
   if (request !== inventoryRenderRequest) return;
+  drawInventory(ingredients, inventory, keepVisible);
+}
+
+function drawInventory(ingredients, inventory, keepVisible = null) {
   const sourcesByIngredient = new Map();
   for (const source of inventory.rows) {
     const id = String(source.ingredient_id);
@@ -2755,11 +2760,29 @@ async function renderInventory(keepVisible = null) {
     sourcesByIngredient.get(id).push(source);
   }
   const renderedFilter = state.filter;
+  const needle = renderedFilter.trim().toLowerCase();
   const masterIngredients = ingredients.filter((ingredient) => Number(ingredient.is_master));
   const byId = new Map(masterIngredients.map((ingredient) => [String(ingredient.id), ingredient]));
   const rows = keepVisible?.filter === state.filter
     ? keepVisible.ids.map((id) => byId.get(id)).filter(Boolean)
-    : filteredRows(masterIngredients, ["name", "purchase_uom", "ingredient_type", "location"]);
+    : masterIngredients.filter((ingredient) => ["name", "purchase_uom", "ingredient_type", "location"].some((field) =>
+      String(ingredient[field] ?? "").toLowerCase().includes(needle)));
+  const filterInput = document.querySelector("#inventory-filter");
+  filterInput.value = state.filter;
+  redrawInventoryFilter = () => drawInventory(ingredients, inventory);
+  filterInput.oninput = () => {
+    state.filter = filterInput.value;
+    document.querySelector("#global-filter").value = state.filter;
+    clearTimeout(filterRenderTimer);
+    redrawInventoryFilter();
+  };
+  document.querySelector("#inventory-clear-filter").onclick = () => {
+    filterInput.value = "";
+    filterInput.oninput();
+    filterInput.focus();
+  };
+  document.querySelector("#inventory-filter-results").textContent =
+    `Showing ${rows.length} of ${masterIngredients.length} inventory items`;
   const host = document.querySelector("#inventory-table");
   const message = "#inventory-message";
   const empty = '<div class="empty-calendar">No inventory items found.</div>';
@@ -2792,7 +2815,11 @@ async function renderInventory(keepVisible = null) {
       </tr>`;
   };
   const printDialog = document.querySelector("#inventory-print-dialog");
-  document.querySelector("#inventory-print").onclick = () => printDialog.showModal();
+  const printButton = document.querySelector("#inventory-print");
+  printButton.disabled = rows.length === 0;
+  document.querySelector("#inventory-print-scope").textContent =
+    `Printing ${rows.length} of ${masterIngredients.length} inventory items${state.filter.trim() ? " in the current filtered list" : ""}.`;
+  printButton.onclick = () => printDialog.showModal();
   document.querySelector("#inventory-print-cancel").onclick = () => printDialog.close();
   document.querySelector("#inventory-print-form").onsubmit = (event) => {
     event.preventDefault();
@@ -3324,7 +3351,12 @@ document.querySelector("#refresh").addEventListener("click", async () => {
 document.querySelector("#global-filter").addEventListener("input", (event) => {
   state.filter = event.target.value;
   clearTimeout(filterRenderTimer);
-  if (document.querySelector("#tabs button.active").dataset.tab === "forecast") {
+  const activeTab = document.querySelector("#tabs button.active").dataset.tab;
+  if (activeTab === "inventory" && redrawInventoryFilter) {
+    redrawInventoryFilter();
+    return;
+  }
+  if (activeTab === "forecast") {
     renderForecastTable(state.forecastRows);
     return;
   }
